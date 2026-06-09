@@ -58,99 +58,112 @@ SELECT
     c.Status
 FROM Claim c;
 
-select * from vw_BillingClaims
+select * from vw_BillingClaims;
 
+create or alter procedure usp_MonthlyClaimReport
+as begin
+select Status as ClaimStatus,
+count(*) as TotalClaims,
+sum(BilledAmount) as TotalBilledAmount,
+Sum(ISNULL(ReimbursedAmt,0)) as TotalReimbursedAmt,
+sum(BilledAmount-isnull(ReimbursedAmt,0)) as OutstandingAmount,
+rank() over(order by sum(BilledAmount-isnull(ReimbursedAmt,0)) desc ) as Rank1
+from vw_BillingClaims
+Group by Status
+order by Rank1;
+end;
+exec usp_MonthlyClaimReport
 
  /*Assignment 4 */
 CREATE PROCEDURE sp_ExecutiveDashboard1
 AS
 BEGIN
-  
-    SELECT 
-        
-        COUNT(p.PatientId) AS TotalActivePatients
+	SELECT COUNT(p.PatientId) AS TotalActivePatients
     FROM Patient p
-    WHERE p.IsActive = 1;
-
-  
-    SELECT 
-        
-        AVG(DATEDIFF(DAY, AdmitDate, DischargeDate)) AS AvgLov
+    WHERE p.IsActive = 1
+	SELECT AVG(DATEDIFF(DAY, AdmitDate, DischargeDate)) AS AvgLov
     FROM Encounter
-    WHERE DischargeDate IS NOT NULL;
-
-   
-    SELECT 
-        
-        COUNT(*) AS DeniedClaim
+    WHERE DischargeDate IS NOT NULL
+	SELECT COUNT(*) AS DeniedClaim
     FROM Claim
     WHERE Status = 'Denied';
 END;
 exec sp_ExecutiveDashboard1
 
   
-    SELECT 
-        'Average Length of Stay (Days)' AS AvgLov,
-        AVG(DATEDIFF(DAY, AdmissionDate, DischargeDate)) AS Value
-    FROM Admission
-    WHERE DischargeDate IS NOT NULL;
-
-   
-    SELECT 
-        'Denied Claims Count' AS DeniedClaims,
-        COUNT(*) AS Value
-    FROM Claim
-    WHERE Status = 'Denied';
-END;
-exec sp_ExecutiveDashboard
-select * from Patient
+    
+select * from Patient;
 
 /*Assignment 5*/
 CREATE OR ALTER PROCEDURE usp_ReadmissionAnalytics
-    @WithinDays INT
+    @WithinDays INT = 30
 AS
 BEGIN
+    SET NOCOUNT ON;
+
+    WITH VisitData AS
+    (
+        SELECT 
+            PatientId,
+            EncounterId,
+            AdmitDate,
+            LAG(DischargeDate) 
+                OVER (PARTITION BY PatientId ORDER BY AdmitDate) 
+                AS PreviousDischarge
+        FROM Encounter
+    )
     SELECT 
         PatientId,
         EncounterId,
-        DATEDIFF(DAY, LAG(DischargeDate) 
-            OVER (PARTITION BY PatientId ORDER BY AdmitDate), AdmitDate) 
-        AS DaysSincePreviousVisit
-    FROM Encounter;
+        DATEDIFF(DAY, PreviousDischarge, AdmitDate) AS DaysSincePreviousVisit
+    FROM VisitData
+    WHERE PreviousDischarge IS NOT NULL
+AND PreviousDischarge <= AdmitDate
+AND DATEDIFF(DAY, PreviousDischarge, AdmitDate) <= @WithinDays;
+
 END;
+
+EXEC usp_ReadmissionAnalytics 30;
 
 CREATE OR ALTER PROCEDURE usp_HighRiskPatients
 AS
 BEGIN
-    SELECT 
-        PatientId,
-        COUNT(*) AS TotalAdmissions
-    FROM Encounter
-    GROUP BY PatientId
+    SET NOCOUNT ON;
+	SELECT  p.PatientId,p.FullName,COUNT(*) AS TotalAdmissions
+    FROM Patient p
+    JOIN Encounter e
+        ON p.PatientId = e.PatientId
+    GROUP BY p.PatientId, p.FullName
     HAVING COUNT(*) >= 3;
 END;
+
+EXEC usp_HighRiskPatients;
 
 CREATE OR ALTER PROCEDURE usp_ProviderWorkload
 AS
 BEGIN
-    SELECT 
-        ProviderId,
-        COUNT(*) AS TotalEncounters
-    FROM Encounter
-    GROUP BY ProviderId
+    SET NOCOUNT ON;
+SELECT 
+     p.ProviderId,p.FullName,COUNT(e.EncounterId) AS TotalEncounters
+FROM Provider p
+    LEFT JOIN Encounter e
+        ON p.ProviderId = e.ProviderId
+    GROUP BY p.ProviderId, p.FullName
     ORDER BY TotalEncounters DESC;
 END;
+
+EXEC usp_ProviderWorkload;
 
 CREATE OR ALTER PROCEDURE usp_RevenueAnalysis
 AS
 BEGIN
-    SELECT 
-        SUM(BilledAmount) AS TotalBilled,
-        SUM(ISNULL(ReimbursedAmt, 0)) AS TotalReimbursed,
-        SUM(BilledAmount - ISNULL(ReimbursedAmt, 0)) AS OutstandingAmount
+    SET NOCOUNT ON;
+SELECT 
+        SUM(BilledAmount) AS TotalBilled,SUM(ISNULL(ReimbursedAmt, 0)) AS TotalReimbursed,SUM(BilledAmount - ISNULL(ReimbursedAmt, 0)) AS OutstandingAmount
     FROM Claim;
 END;
 
+EXEC usp_RevenueAnalysis;
 
 /*Assignment 6*/
 create or alter Procedure usp_ClinicalTeam
